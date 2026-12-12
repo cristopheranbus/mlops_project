@@ -2,30 +2,64 @@
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
 import zipfile
-from typing import TYPE_CHECKING
+from collections import Counter
+from typing import TYPE_CHECKING, Protocol, cast
 
 import pytest
 import yaml
 
+from scripts.validate_project import validate_project
+from tests.contract_cases import CONTRACT_CASES
+from tests.project_factory import build_valid_project, write
 from tools.build_agensi_package import (
     EXCLUDED_REFERENCES,
     SCAFFOLD_IMPORT,
+    SCRIPT_LOGIC_LIMIT,
+    VALIDATOR_PARTS,
     build_pack,
     check_package,
     frontmatter,
     project_version,
+    script_logic_size,
+    split_validator,
     standalone_scaffold,
     write_zip,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
+    from scripts.validate_project import Issue
+
 EXPECTED_SKILLS = ("create-mlops-project", "scaffold-mlops-baseline", "validate-mlops-project")
+VALIDATOR_SCRIPTS = tuple(VALIDATOR_PARTS)
+
+
+class _ValidatorModule(Protocol):
+    def validate_project(
+        self, root: Path, requested_profile: str = ...
+    ) -> tuple[str, list[Issue]]: ...
+
+
+def _load_script(path: Path) -> _ValidatorModule:
+    name = f"agensi_{path.stem}_{abs(hash(path))}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return cast("_ValidatorModule", module)
+
+
+def _issue_keys(issues: list[Issue]) -> Counter[tuple[str, str, str]]:
+    return Counter((issue.severity, issue.code, issue.message) for issue in issues)
 
 
 @pytest.fixture
@@ -74,9 +108,7 @@ def test_scripts_run_alone_from_an_isolated_folder(pack: Path, tmp_path: Path) -
     isolated = tmp_path / "isolated"
     isolated.mkdir()
     scaffold = isolated / "scaffold.py"
-    validator = isolated / "validator.py"
     shutil.copyfile(pack / "skills/scaffold-mlops-baseline/scripts/scaffold_project.py", scaffold)
-    shutil.copyfile(pack / "shared/scripts/validate_project.py", validator)
     project = tmp_path / "generated"
 
     created = subprocess.run(  # noqa: S603
@@ -86,17 +118,96 @@ def test_scripts_run_alone_from_an_isolated_folder(pack: Path, tmp_path: Path) -
         check=False,
         cwd=isolated,
     )
-    validated = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(validator), str(project), "--profile", "auto"],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=isolated,
-    )
-
     assert created.returncode == 0, created.stderr
-    assert validated.returncode == 0, validated.stdout
-    assert "Result: 0 error(s)" in validated.stdout
+
+    for name in VALIDATOR_SCRIPTS:
+        validator = isolated / f"isolated_{name}"
+        shutil.copyfile(pack / "shared/scripts" / name, validator)
+        validated = subprocess.run(  # noqa: S603
+            [sys.executable, "-I", str(validator), str(project), "--profile", "auto"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=isolated,
+        )
+        assert validated.returncode == 0, (name, validated.stdout, validated.stderr)
+        assert "Result: 0 error(s)" in validated.stdout
+
+
+def test_every_script_stays_under_the_agensi_logic_guideline(pack: Path) -> None:
+    scripts = sorted(pack.rglob("*.py"))
+
+    assert {path.name for path in scripts} >= set(VALIDATOR_SCRIPTS)
+    for path in scripts:
+        assert script_logic_size(path.read_text(encoding="utf-8")) <= SCRIPT_LOGIC_LIMIT, path
+
+
+def _break_pyproject(root: Path) -> None:
+    write(root / "pyproject.toml", "[project\nname = broken\n")
+
+
+def _remove_tests_and_docs(root: Path) -> None:
+    shutil.rmtree(root / "tests")
+    (root / "docs/mlflow.md").unlink()
+
+
+def _unknown_profile_marker(root: Path) -> None:
+    write(root / ".mlops-profile", "spark\n")
+
+
+EXTRA_CASES: tuple[tuple[str, str, Callable[[Path], None]], ...] = (
+    ("broken-pyproject", "python-ml", _break_pyproject),
+    ("missing-tests-and-mlflow-docs", "mlflow-local", _remove_tests_and_docs),
+    ("unknown-profile-marker", "databricks-mlops", _unknown_profile_marker),
+)
+SPLIT_CASES = (
+    *(
+        (f"valid-{profile}", profile, None)
+        for profile in ("python-ml", "mlflow-local", "databricks-mlops")
+    ),
+    *((case.id, case.profile, case.mutate) for case in CONTRACT_CASES),
+    *EXTRA_CASES,
+)
+
+
+@pytest.mark.parametrize(
+    ("profile", "mutate"),
+    [pytest.param(profile, mutate, id=case_id) for case_id, profile, mutate in SPLIT_CASES],
+)
+@pytest.mark.parametrize("requested", ["auto", "explicit"])
+def test_split_validators_report_exactly_the_canonical_issues(
+    pack: Path,
+    tmp_path: Path,
+    profile: str,
+    mutate: Callable[[Path], None] | None,
+    requested: str,
+) -> None:
+    root = build_valid_project(tmp_path / "project", profile)
+    if mutate is not None:
+        mutate(root)
+    requested_profile = profile if requested == "explicit" else "auto"
+
+    canonical_profile, canonical = validate_project(root, requested_profile)
+    combined: list[Issue] = []
+    for name in VALIDATOR_SCRIPTS:
+        module = _load_script(pack / "shared/scripts" / name)
+        part_profile, issues = module.validate_project(root, requested_profile)
+        assert part_profile == canonical_profile
+        combined.extend(issues)
+
+    assert _issue_keys(combined) == _issue_keys(canonical)
+
+
+def test_split_validators_each_report_a_missing_directory(pack: Path, tmp_path: Path) -> None:
+    for name in VALIDATOR_SCRIPTS:
+        module = _load_script(pack / "shared/scripts" / name)
+        _, issues = module.validate_project(tmp_path / "missing")
+        assert [issue.code for issue in issues] == ["path"]
+
+
+def test_split_validator_rejects_unknown_top_level_statements() -> None:
+    with pytest.raises(ValueError, match="unexpected top-level statement"):
+        split_validator("x.y = 1\n")
 
 
 def test_standalone_scaffold_refuses_to_embed_a_missing_skill(pack: Path, tmp_path: Path) -> None:
@@ -125,7 +236,7 @@ def test_zip_holds_the_pack_at_its_root_with_executable_scripts(pack: Path, tmp_
 
     assert "README.md" in names
     assert {f"skills/{name}/SKILL.md" for name in EXPECTED_SKILLS} <= names
-    assert modes["shared/scripts/validate_project.py"] & 0o111
+    assert all(modes[f"shared/scripts/{name}"] & 0o111 for name in VALIDATOR_SCRIPTS)
     assert not modes["README.md"] & 0o111
 
 

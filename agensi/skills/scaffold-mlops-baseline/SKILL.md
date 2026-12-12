@@ -36,8 +36,10 @@ Never pass `--embed-skill`; it is not supported in this package.
    `uv run --script scaffold_project.py <destination> --name <name> --profile <profile>`
    (or `python3 scaffold_project.py ...`). It writes only inside the destination and runs
    `uv lock` there unless `--skip-lock` is given.
-3. Run the shared validator `shared/scripts/validate_project.py` unchanged on the result:
-   `uv run --script validate_project.py <destination> --profile <profile>`.
+3. Run the three shared validator scripts unchanged on the result:
+   `shared/scripts/validate_project_quality.py`, `shared/scripts/validate_project_code.py`,
+   and `shared/scripts/validate_project_platform.py`, each as
+   `uv run --script <script> <destination> --profile <profile>`. Add up their results.
 4. Report the created path, the profile, the validator result, and the next steps the
    generated README lists (`uv sync --locked`, `uv run pytest`).
 
@@ -48,7 +50,7 @@ Request: "Give me an mlflow-local baseline in ./forecasting named demand-forecas
 Command: `uv run --script scaffold_project.py ./forecasting --name demand-forecasting
 --profile mlflow-local`
 
-Result: `Created /abs/path/forecasting`, then the validator prints
+Result: `Created /abs/path/forecasting`, then each validator script prints
 `Profile: mlflow-local` and `Result: 0 error(s), 0 warning(s)`.
 
 ## Do not

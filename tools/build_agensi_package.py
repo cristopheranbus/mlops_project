@@ -38,6 +38,134 @@ SCAFFOLD_HEADER = """#!/usr/bin/env -S uv run --script
 # dependencies = []
 # ///
 """
+# Agensi suggests keeping each script's logic under 20 KB; embedded data does not count.
+SCRIPT_LOGIC_LIMIT = 20_000
+_PATH_GUARD = """    root = root.resolve()
+    if not root.is_dir():
+        return "python-ml", [Issue("error", "path", f"Project directory does not exist: {root}")]
+"""
+QUALITY_DRIVER = (
+    '''
+def validate_project(root: Path, requested_profile: str = "auto") -> tuple[Profile, list[Issue]]:
+    """Return the resolved profile and the layout, pyproject, Ruff and mypy issues."""
+    issues: list[Issue] = []
+'''
+    + _PATH_GUARD
+    + """
+    profile = _infer_profile(root, requested_profile, issues)
+    for relative in (
+        "pyproject.toml",
+        "uv.lock",
+        "src",
+        "tests",
+        "README.md",
+        ".gitignore",
+        "docs/architecture.md",
+        "docs/configuration.md",
+        "docs/mypy.md",
+        "docs/testing.md",
+    ):
+        _require(root, relative, issues)
+
+    pyproject_path = root / "pyproject.toml"
+    data = _load_pyproject(pyproject_path, issues) if pyproject_path.is_file() else {}
+    issues.extend(
+        Issue("error", "quality-config", f"Missing [tool.{tool_name}] configuration")
+        for tool_name in ("ruff", "mypy", "pytest")
+        if _tool_table(data, tool_name) is None
+    )
+    if _tool_table(data, "coverage") is None:
+        issues.append(Issue("error", "coverage-config", "Missing [tool.coverage] configuration"))
+
+    package = _primary_package(root, issues)
+    test_files = list((root / "tests").rglob("test_*.py")) if (root / "tests").is_dir() else []
+    if not test_files:
+        issues.append(Issue("error", "tests", "No test_*.py files found"))
+
+    dependencies = _dependency_strings(data)
+    _validate_ruff_configuration(data, profile, dependencies, issues)
+    _validate_mypy_configuration(root, data, package, dependencies, issues)
+    if profile in {"mlflow-local", "databricks-mlops"} and not any(
+        item.startswith("mlflow") for item in dependencies
+    ):
+        issues.append(Issue("error", "mlflow", "MLflow profile requires an mlflow dependency"))
+    return profile, issues
+"""
+)
+CODE_DRIVER = (
+    '''
+def validate_project(root: Path, requested_profile: str = "auto") -> tuple[Profile, list[Issue]]:
+    """Return the resolved profile and the configuration, Python code and file issues."""
+'''
+    + _PATH_GUARD
+    + """
+    # Profile, pyproject and package problems are reported by validate_project_quality.py.
+    reported_elsewhere: list[Issue] = []
+    profile = _infer_profile(root, requested_profile, reported_elsewhere)
+    pyproject_path = root / "pyproject.toml"
+    data = (
+        _load_pyproject(pyproject_path, reported_elsewhere) if pyproject_path.is_file() else {}
+    )
+    package = _primary_package(root, reported_elsewhere)
+    issues: list[Issue] = []
+    _validate_configuration(root, package, profile, _dependency_strings(data), issues)
+    _validate_python_layout(root, issues)
+    _scan_files(root, issues)
+    return profile, issues
+"""
+)
+PLATFORM_DRIVER = (
+    '''
+def validate_project(root: Path, requested_profile: str = "auto") -> tuple[Profile, list[Issue]]:
+    """Return the resolved profile and the workflow, MLflow and Databricks issues."""
+'''
+    + _PATH_GUARD
+    + """
+    # Profile and package problems are reported by validate_project_quality.py.
+    reported_elsewhere: list[Issue] = []
+    profile = _infer_profile(root, requested_profile, reported_elsewhere)
+    package = _primary_package(root, reported_elsewhere)
+    issues: list[Issue] = []
+    _validate_workflows(root, profile, issues)
+    if profile in {"mlflow-local", "databricks-mlops"}:
+        for relative in ("docs/mlflow.md", "docs/mlflow-security.md", "tests/integration"):
+            _require(root, relative, issues)
+        _validate_mlflow(root, package, issues)
+        _validate_mlflow_security(root, issues)
+    if profile == "databricks-mlops":
+        for relative in (
+            "databricks.yml",
+            "docs/databricks.md",
+            "docs/operations.md",
+            "docs/release-checklist.md",
+            "docs/rollback.md",
+            "tests/external",
+        ):
+            _require(root, relative, issues)
+        _validate_databricks(root, package, issues)
+    return profile, issues
+"""
+)
+_RUN_ALL = "Run all three validate_project_*.py scripts for a full check."
+VALIDATOR_PARTS = {
+    "validate_project_quality.py": (
+        "Validate project layout, pyproject, Ruff and mypy settings without modifying "
+        "the project. " + _RUN_ALL,
+        QUALITY_DRIVER,
+    ),
+    "validate_project_code.py": (
+        "Validate configuration files, Python code and repository files without modifying "
+        "the project. " + _RUN_ALL,
+        CODE_DRIVER,
+    ),
+    "validate_project_platform.py": (
+        "Validate GitHub workflows and the MLflow and Databricks setup without modifying "
+        "the project. " + _RUN_ALL,
+        PLATFORM_DRIVER,
+    ),
+}
+REPLACED_DEFINITIONS = frozenset({"validate_project"})
+KEPT_TAIL = ("_format_issues", "main")
 EXECUTABLE_SUFFIXES = frozenset(
     {
         ".exe",
@@ -102,6 +230,101 @@ def standalone_scaffold(scaffold_source: str, validator_source: str) -> str:
     return SCAFFOLD_HEADER + scaffold_source.replace(SCAFFOLD_IMPORT, inlined, 1)
 
 
+def _node_source(lines: list[str], node: ast.stmt) -> str:
+    """Return a top-level statement's source, decorators included."""
+    decorators = getattr(node, "decorator_list", [])
+    start = min([node.lineno, *(item.lineno for item in decorators)])
+    end = node.end_lineno or node.lineno
+    return "".join(lines[start - 1 : end])
+
+
+def _defined_name(node: ast.stmt) -> str | None:
+    if isinstance(node, ast.FunctionDef | ast.ClassDef):
+        return node.name
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return node.target.id
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target = node.targets[0]
+        return target.id if isinstance(target, ast.Name) else None
+    return None
+
+
+def _referenced_names(tree: ast.AST) -> set[str]:
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    # cast("Profile", ...) and string annotations name definitions in strings.
+    names |= {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    return names
+
+
+def _is_main_guard(node: ast.stmt) -> bool:
+    return isinstance(node, ast.If) and "__main__" in ast.unparse(node.test)
+
+
+def split_validator(validator_source: str) -> dict[str, str]:
+    """Split the validator into standalone scripts that together run every check."""
+    tree = ast.parse(validator_source)
+    lines = validator_source.splitlines(keepends=True)
+    header: list[str] = []
+    definitions: dict[str, ast.stmt] = {}
+    order: list[str] = []
+    tail: list[str] = []
+    for node in tree.body:
+        name = _defined_name(node)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, ast.Import | ast.ImportFrom) or (
+            isinstance(node, ast.If) and not _is_main_guard(node)
+        ):
+            header.append(_node_source(lines, node))
+        elif _is_main_guard(node):
+            tail.append(_node_source(lines, node))
+        elif name is not None and name not in REPLACED_DEFINITIONS:
+            definitions[name] = node
+            order.append(name)
+        elif name is None:
+            message = f"unexpected top-level statement at line {node.lineno}"
+            raise ValueError(message)
+
+    parts: dict[str, str] = {}
+    for filename, (docstring, driver) in VALIDATOR_PARTS.items():
+        pending = _referenced_names(ast.parse(driver)) | set(KEPT_TAIL)
+        kept: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name in definitions and name not in kept:
+                kept.add(name)
+                pending |= _referenced_names(definitions[name])
+        body = [_node_source(lines, definitions[name]) for name in order if name in kept]
+        body_text = "\n\n".join(item.rstrip("\n") + "\n" for item in body)
+        parts[filename] = (
+            VALIDATOR_HEADER
+            + f'"""{docstring}"""\n\n'
+            + "".join(header)
+            + "\n\n"
+            + body_text
+            + "\n"
+            + driver.lstrip("\n")
+            + "\n\n"
+            + "".join(tail)
+        )
+    return parts
+
+
+def script_logic_size(script_source: str) -> int:
+    """Return the bytes of function and class code, which Agensi's 20 KB guideline counts."""
+    tree = ast.parse(script_source)
+    lines = script_source.splitlines(keepends=True)
+    return sum(
+        len(_node_source(lines, node).encode("utf-8"))
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.ClassDef)
+    )
+
+
 def frontmatter(skill_text: str) -> dict[str, str]:
     """Return the top-level scalar keys of a SKILL.md frontmatter block."""
     if not skill_text.startswith("---\n"):
@@ -147,6 +370,8 @@ def check_package(pack: Path) -> list[str]:
             for pattern in FORBIDDEN_PATTERNS
             if pattern.search(text)
         )
+        if path.suffix == ".py" and script_logic_size(text) > SCRIPT_LOGIC_LIMIT:
+            problems.append(f"{path}: script logic is over Agensi's 20 KB guideline")
         if "{{VERSION}}" in text:
             problems.append(f"{path}: version placeholder was not replaced")
     return problems
@@ -179,9 +404,10 @@ def build_pack(output: Path = DEFAULT_OUTPUT, root: Path = ROOT) -> Path:
     scripts = skill_root / "scripts"
     validator_source = (scripts / "validate_project.py").read_text(encoding="utf-8")
     scaffold_source = (scripts / "scaffold_project.py").read_text(encoding="utf-8")
-    validator_target = pack / "shared" / "scripts" / "validate_project.py"
-    validator_target.parent.mkdir(parents=True)
-    validator_target.write_text(VALIDATOR_HEADER + validator_source, encoding="utf-8")
+    shared_scripts = pack / "shared" / "scripts"
+    shared_scripts.mkdir(parents=True)
+    for filename, script in split_validator(validator_source).items():
+        (shared_scripts / filename).write_text(script, encoding="utf-8")
     scaffold_target = pack / "skills" / "scaffold-mlops-baseline" / "scripts"
     scaffold_target.mkdir(parents=True)
     (scaffold_target / "scaffold_project.py").write_text(

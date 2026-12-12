@@ -22,7 +22,10 @@ Ruff and mypy quality gates, GitHub Actions workflows, and beginner-friendly doc
 
 - `shared/references/`: the standards each skill follows (architecture, configuration,
   quality, testing, MLflow, MLflow security, Databricks).
-- `shared/scripts/validate_project.py`: the read-only validator used by all three skills.
+- `shared/scripts/validate_project_quality.py`, `validate_project_code.py` and
+  `validate_project_platform.py`: the read-only validator, split into three standalone
+  scripts that together run every check (layout and tooling; configuration, code and
+  files; workflows, MLflow and Databricks).
 
 ## Requirements
 

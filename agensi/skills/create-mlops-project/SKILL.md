@@ -58,9 +58,11 @@ Ask only for missing choices that materially change the result. Default to Pytho
    the first local result, configuration changes, tests, CI evidence, and the boundary
    between versioned files and hosted repository settings.
 7. Record the chosen profile in `.mlops-profile` so validation is reproducible.
-8. Run the bundled validator `shared/scripts/validate_project.py` unchanged:
-   `uv run --script validate_project.py <destination> --profile <profile>`
-   (or `python3 validate_project.py ...` with PyYAML installed). It only reads files.
+8. Run the three bundled validator scripts unchanged: `shared/scripts/validate_project_quality.py`,
+   `shared/scripts/validate_project_code.py`, and `shared/scripts/validate_project_platform.py`,
+   each as `uv run --script <script> <destination> --profile <profile>` (or `python3 <script>
+   ...` with PyYAML installed). They only read files; the project is valid when all three
+   report `0 error(s)`.
 9. Run every applicable local quality command (`uv lock`, `uv sync --locked`,
    `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run pytest`),
    fix failures, and validate again.

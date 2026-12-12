@@ -12,8 +12,12 @@ use_cases:
 
 # Validate MLOps Project
 
-Run the read-only validator `shared/scripts/validate_project.py` and turn its report into
-a short list of fixes.
+Run the read-only validator, shipped as three standalone scripts, and turn their reports
+into a short list of fixes:
+
+- `shared/scripts/validate_project_quality.py`: layout, pyproject, Ruff, mypy, tests.
+- `shared/scripts/validate_project_code.py`: configuration files, Python code, secrets in files.
+- `shared/scripts/validate_project_platform.py`: GitHub workflows, MLflow, Databricks.
 
 Requires: Python 3.12 or 3.13 with `uv` (or PyYAML installed). No credentials.
 
@@ -22,11 +26,12 @@ Requires: Python 3.12 or 3.13 with `uv` (or PyYAML installed). No credentials.
 1. Resolve the repository path. Use `--profile auto` when the repository has a
    `.mlops-profile` file; otherwise ask which profile applies, or pick `python-ml` if the
    project has no MLflow or Databricks code and say so.
-2. Run the script unchanged:
-   `uv run --script validate_project.py <repository> --profile <profile>`
-   (or `python3 validate_project.py ...`). It never modifies files.
-3. Read the output lines `ERROR [code] message` and `WARNING [code] message` and the final
-   `Result: N error(s), M warning(s)`. Exit code 1 means at least one error.
+2. Run all three scripts unchanged, each as
+   `uv run --script <script> <repository> --profile <profile>`
+   (or `python3 <script> ...`). They never modify files.
+3. Read each output's lines `ERROR [code] message` and `WARNING [code] message` and its
+   final `Result: N error(s), M warning(s)`, and add the three results up. Exit code 1
+   means that script found at least one error.
 4. Group the issues by area (layout, configuration, quality settings, tests, workflows,
    MLflow, Databricks). For each, explain in plain words what is missing and the smallest
    change that fixes it, using `shared/references/` for the expected standard.

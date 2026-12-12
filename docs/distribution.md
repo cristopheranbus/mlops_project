@@ -82,13 +82,17 @@ El resultado queda en `dist/agensi/`: la carpeta `create-mlops-project-pack/` y 
 | --- | --- |
 | `create-mlops-project` | Generación adaptativa para un contrato de dominio |
 | `scaffold-mlops-baseline` | Baseline determinista con `scaffold_project.py` |
-| `validate-mlops-project` | Auditoría de solo lectura con `validate_project.py` |
+| `validate-mlops-project` | Auditoría de solo lectura con los tres scripts del validador |
 
 Reglas de Agensi que el constructor aplica y verifica:
 
 - cada script corre solo desde un archivo temporal: el scaffolder recibe los selectores de
   Ruff incrustados y ambos scripts declaran sus dependencias con metadatos PEP 723 para
   `uv run --script`;
+- Agensi sugiere menos de 20 KB de lógica por script, así que el validador se divide en
+  `validate_project_quality.py`, `validate_project_code.py` y `validate_project_platform.py`.
+  Cada uno incluye sólo las funciones y constantes que usa, y juntos reportan exactamente los
+  mismos issues que `validate_project.py` (lo verifica `tests/test_agensi_package.py`);
 - `--embed-skill` no está disponible fuera de una instalación de la skill y falla antes de
   escribir archivos;
 - `distribution.md` no se incluye, porque enlaza a la copia pública del repositorio y Agensi

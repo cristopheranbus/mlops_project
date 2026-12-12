@@ -88,9 +88,10 @@ $ uv run --script scaffold_project.py ./forecasting --name demand-forecasting --
 Resolved 105 packages
 Created ./forecasting
 
-$ uv run --script validate_project.py ./forecasting --profile mlflow-local
+$ uv run --script validate_project_quality.py ./forecasting --profile mlflow-local
 Profile: mlflow-local
 Result: 0 error(s), 0 warning(s)
+(validate_project_code.py and validate_project_platform.py: 0 error(s), 0 warning(s))
 
 forecasting/
   .github/workflows/01-code-quality.yml
@@ -119,8 +120,9 @@ your own Databricks workspace.
 - Files written: only inside the destination folder you choose; non-empty folders are
   refused.
 - Scripts: `scaffold_project.py` (standard library, runs `uv lock` in the new project) and
-  `validate_project.py` (read-only, needs PyYAML). Both declare dependencies with PEP 723
-  metadata for `uv run --script`.
+  three read-only validator scripts (`validate_project_quality.py`, `validate_project_code.py`,
+  `validate_project_platform.py`, need PyYAML). All declare dependencies with PEP 723
+  metadata for `uv run --script`, and each stays under 20 KB of logic.
 - Network: `uv lock` downloads package metadata from the Python package index when the
   baseline is created; `--skip-lock` avoids it.
 

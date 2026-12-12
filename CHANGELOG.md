@@ -18,7 +18,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Agensi skill pack (`tools/build_agensi_package.py`): three standalone skills
   (`create-mlops-project`, `scaffold-mlops-baseline`, `validate-mlops-project`), shared
-  references, PEP 723 script metadata, and package checks aligned with Agensi's review.
+  references, PEP 723 script metadata, the validator split into three standalone scripts
+  under 20 KB of logic each, and package checks aligned with Agensi's review.
 - Typed YAML configuration contract with `local`, `dev`, and `prod` environments,
   deterministic hashes, runtime overrides, and secret separation.
 - Notebook-first Databricks layout and centralized MLflow run management with autolog.
