@@ -56,7 +56,7 @@ known-first-party = ["scripts"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["skills/create-mlops-project/scripts", "tests"]
+files = ["skills/create-mlops-project/scripts", "tools", "tests"]
 strict = true
 warn_unused_configs = true
 disallow_any_explicit = true

@@ -10,6 +10,7 @@ Codex o se produce como un baseline determinista.
 | Skill de repositorio | Un equipo versiona el generador junto a su código | `.agents/skills/create-mlops-project/` | Generación adaptativa compartida |
 | Plugin | Se distribuye la capacidad completa como unidad instalable | raíz con `.codex-plugin/plugin.json` | Skill y metadatos versionados |
 | CLI | CI, scripts o bootstrap repetible sin conversación | `create-mlops-project DESTINO --name NOMBRE` | Baseline determinista |
+| Agensi | Se vende o comparte en el marketplace de skills de Agensi | `uv run python tools/build_agensi_package.py` | Skill pack ZIP con tres skills |
 
 ## Skill personal
 
@@ -63,6 +64,41 @@ credenciales.
 El baseline contiene la estructura, configuración, pruebas y workflows comunes. No conoce el
 contrato de negocio. Para implementar una fuente de datos, target, métrica, umbral, modelo o
 serving concretos, invoca la skill de forma adaptativa sobre un destino vacío.
+
+## Skill pack para Agensi
+
+Agensi publica skills en formato `SKILL.md` empaquetadas en un ZIP. Con dos o más
+`SKILL.md` el ZIP se lista como *skill pack*. El constructor genera el pack desde las mismas
+referencias y scripts de esta skill, así que no hay una segunda copia que mantener:
+
+```text
+uv run python tools/build_agensi_package.py
+```
+
+El resultado queda en `dist/agensi/`: la carpeta `create-mlops-project-pack/` y el ZIP
+`create-mlops-project-agensi-<versión>.zip` listo para subir. El pack contiene:
+
+| Skill | Uso |
+| --- | --- |
+| `create-mlops-project` | Generación adaptativa para un contrato de dominio |
+| `scaffold-mlops-baseline` | Baseline determinista con `scaffold_project.py` |
+| `validate-mlops-project` | Auditoría de solo lectura con `validate_project.py` |
+
+Reglas de Agensi que el constructor aplica y verifica:
+
+- cada script corre solo desde un archivo temporal: el scaffolder recibe los selectores de
+  Ruff incrustados y ambos scripts declaran sus dependencias con metadatos PEP 723 para
+  `uv run --script`;
+- `--embed-skill` no está disponible fuera de una instalación de la skill y falla antes de
+  escribir archivos;
+- `distribution.md` no se incluye, porque enlaza a la copia pública del repositorio y Agensi
+  no permite enviar compradores a otra versión;
+- sin ejecutables, sin `os.system`, `shell=True` ni frases de inyección de prompt;
+- `name` en minúsculas con guiones e igual al nombre de la carpeta.
+
+El texto del listado (nombre, resumen, descripción, categorías) está en
+[`agensi/LISTING.md`](../agensi/LISTING.md). Crear la cuenta, aceptar los términos,
+configurar pagos y publicar se hacen en Agensi por el mantenedor.
 
 ## Verificación común
 
