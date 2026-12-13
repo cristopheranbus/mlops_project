@@ -152,6 +152,10 @@ def create_project(
 ) -> Path:
     """Create a baseline in a missing or empty destination without overwriting files."""
     root = destination.resolve()
+    skill_source = Path(__file__).resolve().parents[1]
+    if embed_skill and not (skill_source / "SKILL.md").is_file():
+        message = f"--embed-skill needs the installed skill folder; no SKILL.md in {skill_source}"
+        raise FileNotFoundError(message)
     if root.exists() and any(root.iterdir()):
         message = f"destination is not empty: {root}"
         raise FileExistsError(message)
@@ -210,8 +214,7 @@ def create_project(
     if profile == "databricks-mlops":
         _add_databricks(root, package)
     if embed_skill:
-        source = Path(__file__).resolve().parents[1]
-        shutil.copytree(source, root / ".agents/skills/create-mlops-project")
+        shutil.copytree(skill_source, root / ".agents/skills/create-mlops-project")
     return root
 
 
