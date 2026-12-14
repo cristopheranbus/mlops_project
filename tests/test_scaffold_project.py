@@ -31,6 +31,20 @@ def test_generator_can_embed_repo_local_skill(tmp_path: Path) -> None:
     assert (root / ".agents/skills/create-mlops-project/scripts/scaffold_project.py").is_file()
 
 
+def test_embed_skill_refuses_a_standalone_script_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.scaffold_project as scaffold  # noqa: PLC0415
+
+    standalone = tmp_path / "tmp" / "run" / "scaffold_project.py"
+    monkeypatch.setattr(scaffold, "__file__", str(standalone))
+    destination = tmp_path / "repo"
+
+    with pytest.raises(FileNotFoundError, match="--embed-skill"):
+        create_project(destination, "repo", embed_skill=True)
+    assert not destination.exists()
+
+
 def test_generator_refuses_non_empty_destination(tmp_path: Path) -> None:
     destination = tmp_path / "existing"
     destination.mkdir()

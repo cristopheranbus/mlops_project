@@ -16,6 +16,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Agensi skill pack (`tools/build_agensi_package.py`): three standalone skills
+  (`create-mlops-project`, `scaffold-mlops-baseline`, `validate-mlops-project`), shared
+  references, PEP 723 script metadata, the validator split into three standalone scripts
+  under 20 KB of logic each, and package checks aligned with Agensi's review.
 - Typed YAML configuration contract with `local`, `dev`, and `prod` environments,
   deterministic hashes, runtime overrides, and secret separation.
 - Notebook-first Databricks layout and centralized MLflow run management with autolog.
@@ -38,6 +42,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `--embed-skill` now fails before writing any file when the scaffolder runs outside an
+  installed skill folder, instead of copying the script's parent folder.
 - Documentation now records the audited 70.20% mutation baseline, explains every Mutmut
   operational guard, and distinguishes versioned Dependabot policy from GitHub-hosted
   security settings.
