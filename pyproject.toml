@@ -17,7 +17,7 @@ create-mlops-project = "scripts.scaffold_project:main"
 [dependency-groups]
 dev = [
     "hypothesis>=6.138,<7",
-    "mypy>=2.3.1,<2.5",
+    "mypy>=2.3.1,<2.6",
     "pip-audit>=2.9,<3",
     "pytest>=9.0.3,<10",
     "pytest-cov>=6.2,<8",
